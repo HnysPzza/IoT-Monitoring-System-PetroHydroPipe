@@ -8,7 +8,7 @@ import {
   updateProductionLogSpec,
   normalizeProductionRecord,
 } from './productionService.js'
-import ProductionSection from './ProductionSection.jsx'
+import ProductionSection, { calculatePipeTonnage } from './ProductionSection.jsx'
 
 vi.mock('../../../shared/services/apiClient.js', () => ({
   apiRequest: vi.fn(),
@@ -562,41 +562,28 @@ describe('Adversarial Stress Verification — Production Logs Module', () => {
 
   describe('Dimension 3: Tonnage Display Accuracy & Formula Parity', () => {
     it('accurately verifies pure formula parity for standard manufacturing test vectors', () => {
-      // Helper function matching the pure formula
-      const computeTonnage = (od, t, l) => {
-        if (od == null || t == null || l == null) return null
-        const d = Number(od)
-        const th = Number(t)
-        const len = Number(l)
-        if (!Number.isFinite(d) || !Number.isFinite(th) || !Number.isFinite(len)) return null
-        if (d <= 0 || th <= 0 || len <= 0 || d <= th) return null
-        const weightKgPerMeter = (d - th) * th * 0.02466
-        const totalWeightTons = (weightKgPerMeter * len) / 1000000
-        return Math.round(totalWeightTons * 10000) / 10000
-      }
+      // Test Vector 1: 625.4 x 12.7 x 6000 mm -> 1.1514 metric tons (7850 kg/m^3)
+      expect(calculatePipeTonnage(625.4, 12.7, 6000)).toBe(1.1514)
 
-      // Test Vector 1: 625.4 x 12.7 x 6000 mm -> 1.1513 metric tons
-      expect(computeTonnage(625.4, 12.7, 6000)).toBe(1.1513)
+      // Test Vector 2: 1020 x 10.0 x 12000 mm -> 2.989 metric tons (7850 kg/m^3)
+      expect(calculatePipeTonnage(1020, 10.0, 12000)).toBe(2.989)
 
-      // Test Vector 2: 1020 x 10.0 x 12000 mm -> 2.9888 metric tons
-      expect(computeTonnage(1020, 10.0, 12000)).toBe(2.9888)
-
-      // Test Vector 3: 1120 x 14.2 x 9000 mm -> 3.4850 metric tons
-      expect(computeTonnage(1120, 14.2, 9000)).toBe(3.485)
+      // Test Vector 3: 1120 x 14.2 x 9000 mm -> 3.4852 metric tons (7850 kg/m^3)
+      expect(calculatePipeTonnage(1120, 14.2, 9000)).toBe(3.4852)
 
       // Test Vector 4: OD <= Thickness (10 <= 10) -> null
-      expect(computeTonnage(10, 10, 6000)).toBeNull()
+      expect(calculatePipeTonnage(10, 10, 6000)).toBeNull()
 
       // Test Vector 5: Negative OD -> null
-      expect(computeTonnage(-625.4, 12.7, 6000)).toBeNull()
+      expect(calculatePipeTonnage(-625.4, 12.7, 6000)).toBeNull()
 
       // Test Vector 6: Zero length -> null
-      expect(computeTonnage(625.4, 12.7, 0)).toBeNull()
+      expect(calculatePipeTonnage(625.4, 12.7, 0)).toBeNull()
 
       // Test Vector 7: Missing fields -> null
-      expect(computeTonnage(null, 12.7, 6000)).toBeNull()
-      expect(computeTonnage(625.4, undefined, 6000)).toBeNull()
-      expect(computeTonnage(625.4, 12.7, null)).toBeNull()
+      expect(calculatePipeTonnage(null, 12.7, 6000)).toBeNull()
+      expect(calculatePipeTonnage(625.4, undefined, 6000)).toBeNull()
+      expect(calculatePipeTonnage(625.4, 12.7, null)).toBeNull()
     })
 
     it('renders clean placeholder dash for incomplete, null, and non-numeric specs without NaN or undefined in the DOM', async () => {
