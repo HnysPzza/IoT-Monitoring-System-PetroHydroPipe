@@ -11,10 +11,12 @@ import {
 import { dashboardPageMeta, navItems } from '../../../shared/constants/dashboardMeta.js'
 import '../../../shared/components/ui/Calendar.jsx'
 import ProductionSection, {
+  calculatePipeTonnage,
   formatManilaDateTime,
   getManilaDateInputValue,
   hasInformation,
 } from './ProductionSection.jsx'
+import { getBulkAutoTonnageStatus } from './productionUtils.js'
 
 vi.mock('../../../shared/services/apiClient.js', () => ({
   apiRequest: vi.fn(),
@@ -1774,6 +1776,452 @@ describe('Editable Tonnage & 7850 kg/m^3 Auto-Calculation', () => {
 
     resolveBatch({ updatedCount: 1 })
     await waitFor(() => expect(mockBatchUpdate).toHaveBeenCalledTimes(1))
+  })
+
+  it('sends tonnage null for auto-calculated inline specs, aligns with 2-decimal DB rounding, and preserves auto mode across non-dimension edits', async () => {
+    const user = userEvent.setup()
+    const autoRowPayload = {
+      ...mockProductionPayload,
+      summary: { ...mockProductionPayload.summary, totalTonnage: 1.1514 },
+      records: [
+        {
+          ...mockProductionPayload.records[0],
+          tonnage: 1.1514,
+          isManualTonnage: false,
+        },
+        mockProductionPayload.records[1],
+      ],
+    }
+    const mockLoad = vi.fn().mockResolvedValue(autoRowPayload)
+    const mockUpdate = vi.fn().mockResolvedValue({
+      spec: {
+        sensorEventId: 'e0000000-0000-4000-8000-000000000002',
+        customer: 'Rounding Check',
+        diameter: 625.44,
+        thickness: 12.74,
+        length: 6000.44,
+        pipeNumber: 2,
+        tonnage: 1.1551,
+        isManualTonnage: false,
+        isSpecified: true,
+        specStatus: 'specified',
+        updatedAt: '2026-10-30T10:00:00.000Z',
+      },
+    })
+
+    renderWithAuth(<ProductionSection loadProduction={mockLoad} updateProductionSpec={mockUpdate} />, {
+      authValue: { user: { role: 'Quality Control' } },
+    })
+
+    await screen.findByText('Maynilad Water')
+
+    // Editing customer only on an auto-calculated row must keep tonnage: null in DB.
+    await user.click(screen.getAllByRole('button', { name: /edit specification/i })[0])
+    const customerInput = screen.getByLabelText('Specification customer')
+    await user.clear(customerInput)
+    await user.type(customerInput, 'Maynilad Updated')
+    await user.click(screen.getByRole('button', { name: 'Save specification' }))
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'test-token',
+        'e0000000-0000-4000-8000-000000000001',
+        expect.objectContaining({
+          customer: 'Maynilad Updated',
+          diameter: 625.4,
+          thickness: 12.7,
+          length: 6000,
+          tonnage: null,
+        }),
+        '2026-10-30T06:30:00.000Z',
+      )
+    })
+
+    // Unrounded dimensions must preview and save using DB 2-decimal rounding without persisting an explicit tonnage override.
+    await user.click(screen.getAllByRole('button', { name: /edit specification/i })[1])
+    await user.type(screen.getByLabelText('Specification customer'), 'Rounding Check')
+    await user.type(screen.getByLabelText('Specification diameter'), '625.444')
+    await user.type(screen.getByLabelText('Specification thickness'), '12.744')
+    await user.type(screen.getByLabelText('Specification length'), '6000.444')
+    expect(screen.getByLabelText('Specification tonnage')).toHaveValue(1.1551)
+
+    await user.click(screen.getByRole('button', { name: 'Save specification' }))
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenLastCalledWith(
+        'test-token',
+        'e0000000-0000-4000-8000-000000000002',
+        expect.objectContaining({
+          diameter: 625.44,
+          thickness: 12.74,
+          length: 6000.44,
+          tonnage: null,
+        }),
+        null,
+      )
+    })
+  })
+
+  it('preserves manual inline tonnage across customer edits and reverts to auto-calc when cleared', async () => {
+    const user = userEvent.setup()
+    let currentRow = {
+      ...mockProductionPayload.records[0],
+      tonnage: 1.5,
+      isManualTonnage: true,
+    }
+    const mockLoad = vi.fn().mockImplementation(async () => ({
+      ...mockProductionPayload,
+      summary: { ...mockProductionPayload.summary, totalTonnage: currentRow.tonnage ?? 0 },
+      records: [currentRow],
+    }))
+    const mockUpdate = vi.fn().mockImplementation(async (_token, id, payload) => {
+      currentRow = {
+        ...currentRow,
+        customer: payload.customer,
+        diameter: payload.diameter,
+        thickness: payload.thickness,
+        length: payload.length,
+        pipeNumber: payload.pipeNumber,
+        tonnage: payload.tonnage ?? 1.1514,
+        isManualTonnage: payload.tonnage !== null,
+        updatedAt: '2026-10-30T10:00:00.000Z',
+      }
+      return {
+        spec: {
+          sensorEventId: id,
+          customer: currentRow.customer,
+          diameter: currentRow.diameter,
+          thickness: currentRow.thickness,
+          length: currentRow.length,
+          pipeNumber: currentRow.pipeNumber,
+          tonnage: currentRow.tonnage,
+          isManualTonnage: currentRow.isManualTonnage,
+          isSpecified: true,
+          specStatus: 'specified',
+          updatedAt: currentRow.updatedAt,
+        },
+      }
+    })
+
+    renderWithAuth(<ProductionSection loadProduction={mockLoad} updateProductionSpec={mockUpdate} />, {
+      authValue: { user: { role: 'Quality Control' } },
+    })
+
+    await screen.findByText('Maynilad Water')
+    await user.click(screen.getByRole('button', { name: /edit specification/i }))
+    const customerInput = screen.getByLabelText('Specification customer')
+    await user.clear(customerInput)
+    await user.type(customerInput, 'Keep Manual Co')
+    await user.click(screen.getByRole('button', { name: 'Save specification' }))
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'test-token',
+        'e0000000-0000-4000-8000-000000000001',
+        expect.objectContaining({ customer: 'Keep Manual Co', tonnage: 1.5 }),
+        '2026-10-30T06:30:00.000Z',
+      )
+    })
+
+    // Clearing manual Tons input shows auto placeholder and saving reverts DB override to null (1.1514).
+    await user.click(screen.getByRole('button', { name: /edit specification/i }))
+    const inlineTonsInput = screen.getByLabelText('Specification tonnage')
+    await user.clear(inlineTonsInput)
+    expect(inlineTonsInput).toHaveAttribute('placeholder', '1.1514')
+    await user.click(screen.getByRole('button', { name: 'Save specification' }))
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenLastCalledWith(
+        'test-token',
+        'e0000000-0000-4000-8000-000000000001',
+        expect.objectContaining({ tonnage: null }),
+        '2026-10-30T10:00:00.000Z',
+      )
+    })
+  })
+
+  it('rejects inline and bulk tonnage or dimension values that are non-positive or round to zero before calling API', async () => {
+    const user = userEvent.setup()
+    const mockLoad = vi.fn()
+      .mockResolvedValueOnce({
+        ...mockProductionPayload,
+        summary: { ...mockProductionPayload.summary, totalTonnage: 1.1514 },
+      })
+      .mockImplementation(() => new Promise(() => {}))
+    const mockUpdate = vi.fn()
+    const mockBatchUpdate = vi.fn()
+
+    renderWithAuth(
+      <ProductionSection
+        loadProduction={mockLoad}
+        updateProductionSpec={mockUpdate}
+        batchUpdateProductionSpecs={mockBatchUpdate}
+      />,
+      { authValue: { user: { role: 'Quality Control' } } },
+    )
+
+    await screen.findByText('Maynilad Water')
+
+    // Inline 0.00004 manual tonnage rounds to 0 -> must block save instead of sending tonnage: 0.
+    await user.click(screen.getAllByRole('button', { name: /edit specification/i })[1])
+    await user.type(screen.getByLabelText('Specification tonnage'), '0.00004')
+    await user.click(screen.getByRole('button', { name: 'Save specification' }))
+    expect(mockUpdate).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(/at least 0\.0001|greater than zero/i)
+    await user.click(screen.getByRole('button', { name: 'Cancel editing' }))
+
+    // Bulk 0 diameter and 0.00004 tonnage must block confirm and not corrupt Total Tons.
+    await user.click(screen.getByLabelText(/select cut at 2026-10-30T07:15:00/i))
+    await user.type(screen.getByLabelText('Bulk diameter'), '0')
+    await user.click(screen.getByRole('button', { name: 'Apply to 1 cut' }))
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+    expect(mockBatchUpdate).not.toHaveBeenCalled()
+    expect(within(screen.getByLabelText('Total production tonnage')).getByText('1.1514')).toBeInTheDocument()
+  })
+
+  it('auto-calculates partial bulk dimension edits from selected rows, omits tonnage override on auto bulk apply, and shows Auto (varies) on mixed selections', async () => {
+    const user = userEvent.setup()
+    const partialRowsPayload = {
+      ...mockProductionPayload,
+      summary: { totalAccepted: 2, specifiedCount: 2, unspecifiedCount: 0, rejectedCount: 0, totalTonnage: 0 },
+      records: [
+        {
+          ...mockProductionPayload.records[0],
+          id: 'partial-row-1',
+          sensorEventId: 'partial-row-1',
+          diameter: 625.4,
+          thickness: 12.7,
+          length: null,
+          tonnage: null,
+          isManualTonnage: false,
+        },
+        {
+          ...mockProductionPayload.records[1],
+          id: 'partial-row-2',
+          sensorEventId: 'partial-row-2',
+          customer: 'Mixed Pipe Co',
+          diameter: 1020,
+          thickness: 10,
+          length: null,
+          tonnage: null,
+          isSpecified: true,
+          specStatus: 'specified',
+          isManualTonnage: false,
+        },
+      ],
+    }
+    const mockLoad = vi.fn().mockResolvedValue(partialRowsPayload)
+    const mockBatchUpdate = vi.fn().mockResolvedValue({ matchedCount: 1, updatedCount: 1 })
+
+    renderWithAuth(
+      <ProductionSection loadProduction={mockLoad} batchUpdateProductionSpecs={mockBatchUpdate} />,
+      { authValue: { user: { role: 'Quality Control' } } },
+    )
+
+    await screen.findByText('Maynilad Water')
+    await user.click(screen.getByLabelText(/select cut at 2026-10-30T06:30:00/i))
+
+    const bulkLength = screen.getByLabelText('Bulk length')
+    const bulkTons = screen.getByLabelText('Bulk tonnage')
+    await user.type(bulkLength, '12000')
+
+    // Single selected row has OD=625.4, T=12.7 -> entering Length=12000 auto-previews 2.3028.
+    expect(bulkTons).toHaveValue(2.3028)
+
+    // Adding a second row with different OD/T switches preview to Auto (varies) without stale 2.3028.
+    await user.click(screen.getByLabelText(/select cut at 2026-10-30T07:15:00/i))
+    expect(bulkTons).toHaveValue(null)
+    expect(bulkTons).toHaveAttribute('placeholder', 'Auto (varies)')
+
+    // Deselect second row -> back to 2.3028, apply omits explicit tonnage override.
+    await user.click(screen.getByLabelText(/select cut at 2026-10-30T07:15:00/i))
+    expect(bulkTons).toHaveValue(2.3028)
+
+    await user.click(screen.getByRole('button', { name: 'Apply to 1 cut' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => {
+      expect(mockBatchUpdate).toHaveBeenCalledWith('test-token', {
+        sensorEventIds: ['partial-row-1'],
+        appliedSpec: {
+          length: 12000,
+        },
+      })
+    })
+  })
+
+  it('reconciles Total Tons summary when server response tonnage differs from optimistic value and surfaces auto-calc hints for invalid geometry or sub-threshold length', async () => {
+    const user = userEvent.setup()
+    const mockLoad = vi.fn()
+      .mockResolvedValueOnce({
+        ...mockProductionPayload,
+        summary: { ...mockProductionPayload.summary, totalTonnage: 1.1514 },
+      })
+      .mockImplementation(() => new Promise(() => {}))
+    const mockUpdate = vi.fn().mockResolvedValue({
+      spec: {
+        sensorEventId: 'e0000000-0000-4000-8000-000000000002',
+        customer: 'Reconcile Co',
+        diameter: 625.4,
+        thickness: 12.7,
+        length: 6000,
+        pipeNumber: 2,
+        tonnage: 1.25,
+        isManualTonnage: false,
+        isSpecified: true,
+        specStatus: 'specified',
+        updatedAt: '2026-10-30T11:00:00.000Z',
+      },
+    })
+
+    renderWithAuth(<ProductionSection loadProduction={mockLoad} updateProductionSpec={mockUpdate} />, {
+      authValue: { user: { role: 'Quality Control' } },
+    })
+
+    await screen.findByText('Maynilad Water')
+    await user.click(screen.getAllByRole('button', { name: /edit specification/i })[1])
+
+    const dInput = screen.getByLabelText('Specification diameter')
+    const tInput = screen.getByLabelText('Specification thickness')
+    const lInput = screen.getByLabelText('Specification length')
+
+    // Meters instead of mm on smaller pipe (< 0.00005 t) surfaces a clear hint instead of silent blank.
+    await user.type(dInput, '100')
+    await user.type(tInput, '3')
+    await user.type(lInput, '6')
+    expect(screen.getByLabelText('Specification tonnage')).toHaveValue(null)
+    expect(screen.getByText(/below 0\.0001 t/i)).toBeInTheDocument()
+
+    // OD <= Thickness surfaces a clear hint.
+    await user.clear(dInput)
+    await user.type(dInput, '2')
+    expect(screen.getByText(/od must exceed thickness/i)).toBeInTheDocument()
+
+    // Valid dimensions + save reconciles Total Tons KPI to server spec.tonnage (1.1514 + 1.25 = 2.4014).
+    await user.clear(dInput)
+    await user.type(dInput, '625.4')
+    await user.clear(tInput)
+    await user.type(tInput, '12.7')
+    await user.clear(lInput)
+    await user.type(lInput, '6000')
+    await user.click(screen.getByRole('button', { name: 'Save specification' }))
+
+    await waitFor(() => {
+      expect(within(screen.getByLabelText('Total production tonnage')).getByText('2.4014')).toBeInTheDocument()
+    })
+  })
+
+  it('sanitizes comma-formatted pasted numbers, preserves auto mode on repeat last spec, and clears bulk form on deselect all', async () => {
+    const user = userEvent.setup()
+    const mockLoad = vi.fn().mockResolvedValue({
+      ...mockProductionPayload,
+      records: [
+        {
+          ...mockProductionPayload.records[0],
+          tonnage: 1.1514,
+          isManualTonnage: false,
+        },
+        mockProductionPayload.records[1],
+      ],
+    })
+    const mockBatchUpdate = vi.fn().mockResolvedValue({ matchedCount: 1, updatedCount: 1 })
+
+    renderWithAuth(
+      <ProductionSection loadProduction={mockLoad} batchUpdateProductionSpecs={mockBatchUpdate} />,
+      { authValue: { user: { role: 'Quality Control' } } },
+    )
+
+    await screen.findByText('Maynilad Water')
+    await user.click(screen.getByLabelText(/select cut at 2026-10-30T07:15:00/i))
+
+    // Repeat last saved auto-calculated spec must display 1.1514 without persisting a manual tonnage override.
+    await user.click(screen.getByRole('button', { name: 'Repeat last saved specification' }))
+    expect(screen.getByLabelText('Bulk tonnage')).toHaveValue(1.1514)
+
+    await user.click(screen.getByRole('button', { name: 'Apply to 1 cut' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => {
+      expect(mockBatchUpdate).toHaveBeenCalledWith('test-token', {
+        sensorEventIds: ['e0000000-0000-4000-8000-000000000002'],
+        appliedSpec: {
+          customer: 'Maynilad Water',
+          diameter: 625.4,
+          thickness: 12.7,
+          length: 6000,
+        },
+      })
+    })
+
+    // Pasting comma-formatted length (6,000) into bulk input auto-calculates tonnage cleanly.
+    await user.click(screen.getByLabelText(/select cut at 2026-10-30T07:15:00/i))
+    await user.type(screen.getByLabelText('Bulk diameter'), '625.4')
+    await user.type(screen.getByLabelText('Bulk thickness'), '12.7')
+    const bulkLength = screen.getByLabelText('Bulk length')
+    await user.click(bulkLength)
+    await user.paste('6,000')
+    expect(bulkLength).toHaveValue(6000)
+    expect(screen.getByLabelText('Bulk tonnage')).toHaveValue(1.1514)
+
+    // Deselect all must clear bulkForm inputs so re-selecting starts fresh.
+    await user.click(screen.getByRole('button', { name: 'Deselect all cuts' }))
+    await user.click(screen.getByLabelText(/select cut at 2026-10-30T07:15:00/i))
+    expect(screen.getByLabelText('Bulk length')).toHaveValue(null)
+    expect(screen.getByLabelText('Bulk tonnage')).toHaveValue(null)
+  })
+
+  it('guards against non-numeric types in calculatePipeTonnage, preserves mixed bulk hints, and handles non-finite server tonnage', async () => {
+    expect(calculatePipeTonnage(true, 12.7, 6000)).toBeNull()
+    expect(calculatePipeTonnage([625.4], 12.7, 6000)).toBeNull()
+    expect(calculatePipeTonnage({ d: 625.4 }, 12.7, 6000)).toBeNull()
+
+    const mixedStatus = getBulkAutoTonnageStatus(
+      { diameter: '', thickness: '', length: '6000' },
+      [
+        { diameter: 625.4, thickness: 12.7, length: null },
+        { diameter: 10, thickness: 15, length: null },
+      ],
+    )
+    expect(mixedStatus).toEqual({
+      tonnage: null,
+      varies: true,
+      reason: 'OD must exceed thickness for auto-tonnage.',
+    })
+
+    const user = userEvent.setup()
+    const mockLoad = vi.fn()
+      .mockResolvedValueOnce({
+        ...mockProductionPayload,
+        summary: { ...mockProductionPayload.summary, totalTonnage: 1.1514 },
+      })
+      .mockImplementation(() => new Promise(() => {}))
+    const mockUpdate = vi.fn().mockResolvedValue({
+      spec: {
+        sensorEventId: 'e0000000-0000-4000-8000-000000000002',
+        customer: 'Finite Guard Co',
+        diameter: 625.4,
+        thickness: 12.7,
+        length: 6000,
+        pipeNumber: 2,
+        tonnage: 'NaN',
+        isManualTonnage: false,
+        updatedAt: '2026-10-30T11:30:00.000Z',
+      },
+    })
+
+    renderWithAuth(<ProductionSection loadProduction={mockLoad} updateProductionSpec={mockUpdate} />, {
+      authValue: { user: { role: 'Quality Control' } },
+    })
+
+    await screen.findByText('Maynilad Water')
+    await user.click(screen.getAllByRole('button', { name: /edit specification/i })[1])
+    await user.type(screen.getByLabelText('Specification diameter'), '625.4')
+    await user.type(screen.getByLabelText('Specification thickness'), '12.7')
+    await user.type(screen.getByLabelText('Specification length'), '6000')
+    await user.click(screen.getByRole('button', { name: 'Save specification' }))
+
+    await waitFor(() => {
+      expect(within(screen.getByLabelText('Total production tonnage')).getByText('2.3028')).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/nan/i)).not.toBeInTheDocument()
   })
 })
 

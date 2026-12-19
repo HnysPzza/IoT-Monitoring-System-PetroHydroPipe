@@ -115,7 +115,11 @@ export default function ProductionSection({
   }, [])
 
   const {
+    bulkAutoTonnageHint,
     bulkForm,
+    bulkTonnageVaries,
+    displayedBulkTonnage,
+    displayedEditTonnage,
     editForm,
     editingRecordId,
     flashingRecordId,
@@ -132,9 +136,13 @@ export default function ProductionSection({
     handleRepeatLastSpec,
     handleSave,
     handleStartEdit,
+    inlineAutoTonnageHint,
+    inlineAutoTonnagePlaceholder,
     isApplyingBulk,
     isConfirmingBulk,
     resetBulkConfirm,
+    resetBulkEditor,
+    resetEditorState,
     savingRecordIds,
   } = useProductionMutations({
     token,
@@ -152,12 +160,12 @@ export default function ProductionSection({
     setAnnouncement,
   })
 
-  // Clear row selection and transient confirm state when query scope changes.
+  // Clear row selection and transient editor state when query scope changes.
   useEffect(() => {
     lastClickedIndexRef.current = null
     setSelectedIds((prev) => (prev.size > 0 ? new Set() : prev))
-    resetBulkConfirm()
-  }, [dateFilter, specStatusFilter, debouncedSearch, page, resetBulkConfirm])
+    resetEditorState()
+  }, [dateFilter, specStatusFilter, debouncedSearch, page, resetEditorState])
 
   // Clamp requested page within available pages when filtered counts shrink.
   useEffect(() => {
@@ -253,7 +261,7 @@ export default function ProductionSection({
 
   const handleDeselectAll = () => {
     setSelectedIds(new Set())
-    resetBulkConfirm()
+    resetBulkEditor()
   }
 
   const handleSpecStatusToggle = (targetSpecStatus) => {
@@ -483,6 +491,9 @@ export default function ProductionSection({
         <ProductionBulkBar
           selectedCount={selectedIds.size}
           bulkForm={bulkForm}
+          displayedTonnage={displayedBulkTonnage}
+          tonnageVaries={bulkTonnageVaries}
+          autoTonnageHint={bulkAutoTonnageHint}
           isConfirmingBulk={isConfirmingBulk}
           isApplyingBulk={isApplyingBulk}
           onDeselectAll={handleDeselectAll}
@@ -509,6 +520,9 @@ export default function ProductionSection({
           selectedIds={selectedIds}
           editingRecordId={editingRecordId}
           editForm={editForm}
+          displayedEditTonnage={displayedEditTonnage}
+          inlineAutoTonnageHint={inlineAutoTonnageHint}
+          inlineAutoTonnagePlaceholder={inlineAutoTonnagePlaceholder}
           savingRecordIds={savingRecordIds}
           flashingRecordId={flashingRecordId}
           flashingRecordIds={flashingRecordIds}

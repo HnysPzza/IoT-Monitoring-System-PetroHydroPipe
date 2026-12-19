@@ -1549,6 +1549,22 @@ button.production-kpi-pill:hover:not(.production-kpi-active) {
   font-variant-numeric: tabular-nums;
 }
 
+.production-tonnage-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--status-fault-text, var(--prod-text-muted));
+  text-align: right;
+  white-space: normal;
+}
+
+.production-bulk-tonnage-hint {
+  width: 100%;
+  margin: 2px 0 0;
+  text-align: left;
+}
+
 .production-row-editing {
   background: var(--prod-row-editing);
 }

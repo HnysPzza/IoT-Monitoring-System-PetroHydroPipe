@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { queryKeys } from '../../../shared/services/queryClient.js'
 import { getSessionGeneration } from '../../../shared/services/sessionRefresh.js'
-import { calculatePipeTonnage } from './productionUtils.js'
+import {
+  calculatePipeTonnage,
+  getAutoTonnageStatus,
+  getBulkAutoTonnageStatus,
+  isRecordManualTonnage,
+  parsePositiveDimension,
+  parsePositivePipeNumber,
+  parsePositiveTonnage,
+} from './productionUtils.js'
 
 const EMPTY_EDIT_FORM = {
   customer: '',
@@ -10,6 +18,8 @@ const EMPTY_EDIT_FORM = {
   length: '',
   pipeNumber: '',
   tonnage: '',
+  tonnageMode: 'auto',
+  invalidFields: {},
 }
 
 const EMPTY_BULK_FORM = {
@@ -18,6 +28,32 @@ const EMPTY_BULK_FORM = {
   thickness: '',
   length: '',
   tonnage: '',
+  tonnageMode: 'auto',
+  invalidFields: {},
+}
+
+function updateInvalidFields(prevMap, field, isInvalid) {
+  const hasField = Boolean(prevMap?.[field])
+  if (isInvalid === hasField) return prevMap || {}
+  const next = { ...(prevMap || {}) }
+  if (isInvalid) {
+    next[field] = true
+  } else {
+    delete next[field]
+  }
+  return next
+}
+
+function hasInvalidFields(invalidFields, fields) {
+  if (!invalidFields) return false
+  return fields ? fields.some((field) => Boolean(invalidFields[field])) : Object.keys(invalidFields).length > 0
+}
+
+function parseFiniteOrFallback(raw, fallback) {
+  if (raw === undefined) return fallback
+  if (raw === null || raw === '') return null
+  const num = Number(raw)
+  return Number.isFinite(num) ? num : fallback
 }
 
 function invalidateProductionDependents(queryClient) {
@@ -36,6 +72,63 @@ function applySummaryDelta(setSummary, specifiedDelta, tonnageDelta) {
     unspecifiedCount: Math.max(0, (prev.unspecifiedCount ?? 0) - specifiedDelta),
     totalTonnage: Math.max(0, Math.round(((prev.totalTonnage ?? 0) + tonnageDelta) * 10000) / 10000),
   }))
+}
+
+function validateBulkForm(bulkForm) {
+  if (hasInvalidFields(bulkForm.invalidFields)) {
+    return { error: 'Enter valid positive numbers before applying.', spec: null }
+  }
+  const customer = bulkForm.customer.trim() || undefined
+  const parsedD = parsePositiveDimension(bulkForm.diameter, 'Diameter')
+  const parsedT = parsePositiveDimension(bulkForm.thickness, 'Thickness')
+  const parsedL = parsePositiveDimension(bulkForm.length, 'Length')
+  const isManual = bulkForm.tonnageMode === 'manual'
+  const parsedTons = isManual ? parsePositiveTonnage(bulkForm.tonnage) : { value: null, error: null }
+  const firstError = parsedD.error || parsedT.error || parsedL.error || parsedTons.error
+  if (firstError) return { error: firstError, spec: null }
+
+  const spec = {}
+  if (customer !== undefined) spec.customer = customer
+  if (parsedD.value !== null) spec.diameter = parsedD.value
+  if (parsedT.value !== null) spec.thickness = parsedT.value
+  if (parsedL.value !== null) spec.length = parsedL.value
+  if (isManual && parsedTons.value !== null) spec.tonnage = parsedTons.value
+
+  if (Object.keys(spec).length === 0) {
+    return { error: 'Provide at least one specification field to update.', spec: null }
+  }
+  return { error: null, spec }
+}
+
+function validateEditForm(editForm) {
+  if (hasInvalidFields(editForm.invalidFields)) {
+    return { error: 'Enter valid positive numbers before saving.', values: null }
+  }
+  const customer = editForm.customer?.trim() || null
+  const parsedD = parsePositiveDimension(editForm.diameter, 'Diameter')
+  const parsedT = parsePositiveDimension(editForm.thickness, 'Thickness')
+  const parsedL = parsePositiveDimension(editForm.length, 'Length')
+  const parsedPipe = parsePositivePipeNumber(editForm.pipeNumber)
+  const isManual = editForm.tonnageMode === 'manual'
+  const parsedTons = isManual ? parsePositiveTonnage(editForm.tonnage) : { value: null, error: null }
+  const firstError = parsedD.error || parsedT.error || parsedL.error || parsedPipe.error || parsedTons.error
+  if (firstError) return { error: firstError, values: null }
+
+  const explicitTonnage = isManual ? parsedTons.value : null
+  const displayTonnage = explicitTonnage ?? calculatePipeTonnage(parsedD.value, parsedT.value, parsedL.value)
+  return {
+    error: null,
+    values: {
+      customer,
+      diameter: parsedD.value,
+      thickness: parsedT.value,
+      length: parsedL.value,
+      pipeNumber: parsedPipe.value,
+      explicitTonnage,
+      displayTonnage,
+      isManualTonnage: explicitTonnage !== null,
+    },
+  }
 }
 
 export function useProductionMutations({
@@ -102,21 +195,72 @@ export function useProductionMutations({
     setIsConfirmingBulk(false)
   }, [])
 
+  const resetBulkEditor = useCallback(() => {
+    setIsConfirmingBulk(false)
+    setBulkForm(EMPTY_BULK_FORM)
+  }, [])
+
+  const resetEditorState = useCallback(() => {
+    setIsConfirmingBulk(false)
+    setBulkForm(EMPTY_BULK_FORM)
+    setEditingRecordId(null)
+    setEditForm(EMPTY_EDIT_FORM)
+  }, [])
+
+  const selectedRecords = selectedIds.size > 0
+    ? records.filter((r) => selectedIds.has(r.id || r.sensorEventId))
+    : []
+
+  const inlineHasBadDimension = hasInvalidFields(editForm.invalidFields, ['diameter', 'thickness', 'length'])
+  const inlineAutoTonnageStatus = inlineHasBadDimension
+    ? { tonnage: null, reason: 'Enter a valid positive number.' }
+    : getAutoTonnageStatus(editForm.diameter, editForm.thickness, editForm.length)
+  const displayedEditTonnage =
+    editForm.tonnageMode === 'manual'
+      ? editForm.tonnage
+      : (inlineAutoTonnageStatus.tonnage !== null ? String(inlineAutoTonnageStatus.tonnage) : '')
+  const inlineAutoTonnagePlaceholder =
+    editForm.tonnageMode === 'manual' && editForm.tonnage === '' && inlineAutoTonnageStatus.tonnage !== null
+      ? String(inlineAutoTonnageStatus.tonnage)
+      : ''
+  const inlineAutoTonnageHint = editForm.tonnageMode === 'auto' ? inlineAutoTonnageStatus.reason : null
+
+  const bulkHasBadDimension = hasInvalidFields(bulkForm.invalidFields, ['diameter', 'thickness', 'length'])
+  const bulkAutoTonnageStatus = bulkHasBadDimension
+    ? { tonnage: null, varies: false, reason: 'Enter a valid positive number.' }
+    : getBulkAutoTonnageStatus(bulkForm, selectedRecords)
+  const displayedBulkTonnage =
+    bulkForm.tonnageMode === 'manual'
+      ? bulkForm.tonnage
+      : (bulkAutoTonnageStatus.tonnage !== null ? String(bulkAutoTonnageStatus.tonnage) : '')
+  const bulkAutoTonnageHint = bulkForm.tonnageMode === 'auto' ? bulkAutoTonnageStatus.reason : null
+  const bulkTonnageVaries = bulkForm.tonnageMode === 'auto' && bulkAutoTonnageStatus.varies
+
   const handleBulkCustomerChange = (value) => {
     setBulkForm((prev) => ({ ...prev, customer: value }))
   }
 
-  const handleBulkDimensionChange = (field, value) => {
-    setBulkForm((prev) => {
-      const next = { ...prev, [field]: value }
-      const autoTons = calculatePipeTonnage(next.diameter, next.thickness, next.length)
-      next.tonnage = autoTons !== null ? String(autoTons) : ''
-      return next
-    })
+  const handleBulkDimensionChange = (field, value, badInput = false) => {
+    setBulkForm((prev) => ({
+      ...prev,
+      [field]: value,
+      tonnage: '',
+      tonnageMode: 'auto',
+      invalidFields: updateInvalidFields(
+        updateInvalidFields(prev.invalidFields, 'tonnage', false),
+        field,
+        Boolean(badInput),
+      ),
+    }))
   }
 
-  const handleBulkTonnageChange = (value) => {
-    setBulkForm((prev) => ({ ...prev, tonnage: value }))
+  const handleBulkTonnageChange = (value, badInput = false) => {
+    setBulkForm((prev) => ({
+      ...prev,
+      tonnage: value,
+      tonnageMode: 'manual',
+      invalidFields: updateInvalidFields(prev.invalidFields, 'tonnage', Boolean(badInput)),
+    }))
   }
 
   const handleRepeatLastSpec = () => {
@@ -134,29 +278,22 @@ export function useProductionMutations({
           ),
       )
     if (!lastSpec) return
-    const fallbackTonnage =
-      lastSpec.tonnage !== null && lastSpec.tonnage !== undefined
-        ? lastSpec.tonnage
-        : calculatePipeTonnage(lastSpec.diameter, lastSpec.thickness, lastSpec.length)
+    const isManual = isRecordManualTonnage(lastSpec)
     setBulkForm({
       customer: lastSpec.customer || '',
       diameter: lastSpec.diameter !== null && lastSpec.diameter !== undefined ? String(lastSpec.diameter) : '',
       thickness: lastSpec.thickness !== null && lastSpec.thickness !== undefined ? String(lastSpec.thickness) : '',
       length: lastSpec.length !== null && lastSpec.length !== undefined ? String(lastSpec.length) : '',
-      tonnage: fallbackTonnage !== null && fallbackTonnage !== undefined ? String(fallbackTonnage) : '',
+      tonnage: isManual && lastSpec.tonnage != null ? String(lastSpec.tonnage) : '',
+      tonnageMode: isManual ? 'manual' : 'auto',
+      invalidFields: {},
     })
   }
 
   const handleBulkApplyClick = () => {
-    const hasField = Boolean(
-      bulkForm.customer.trim() ||
-        (bulkForm.diameter !== '' && !isNaN(Number(bulkForm.diameter))) ||
-        (bulkForm.thickness !== '' && !isNaN(Number(bulkForm.thickness))) ||
-        (bulkForm.length !== '' && !isNaN(Number(bulkForm.length))) ||
-        (bulkForm.tonnage !== '' && !isNaN(Number(bulkForm.tonnage))),
-    )
-    if (!hasField) {
-      setError('Provide at least one specification field to update.')
+    const { error: validationError } = validateBulkForm(bulkForm)
+    if (validationError) {
+      setError(validationError)
       return
     }
     setError(null)
@@ -172,6 +309,7 @@ export function useProductionMutations({
       if (isConfirmingBulk) {
         setIsConfirmingBulk(false)
       } else {
+        resetBulkEditor()
         onClearSelection()
       }
     }
@@ -179,6 +317,13 @@ export function useProductionMutations({
 
   const handleConfirmBulkApply = async () => {
     if (bulkApplyingRef.current) return
+    const { error: validationError, spec: appliedSpec } = validateBulkForm(bulkForm)
+    if (validationError) {
+      setIsConfirmingBulk(false)
+      setError(validationError)
+      return
+    }
+
     bulkApplyingRef.current = true
     const sessionGeneration = getSessionGeneration()
     const identity = identityRef.current
@@ -195,22 +340,11 @@ export function useProductionMutations({
         .map((r) => [r.id || r.sensorEventId, r]),
     )
 
-    const newCustomer = bulkForm.customer.trim() || undefined
-    const newDiameter =
-      bulkForm.diameter !== '' && !isNaN(Number(bulkForm.diameter)) ? Number(bulkForm.diameter) : undefined
-    const newThickness =
-      bulkForm.thickness !== '' && !isNaN(Number(bulkForm.thickness)) ? Number(bulkForm.thickness) : undefined
-    const newLength =
-      bulkForm.length !== '' && !isNaN(Number(bulkForm.length)) ? Number(bulkForm.length) : undefined
-    const newTonnage =
-      bulkForm.tonnage !== '' && !isNaN(Number(bulkForm.tonnage)) ? Number(bulkForm.tonnage) : undefined
-
-    const appliedSpec = {}
-    if (newCustomer !== undefined) appliedSpec.customer = newCustomer
-    if (newDiameter !== undefined) appliedSpec.diameter = newDiameter
-    if (newThickness !== undefined) appliedSpec.thickness = newThickness
-    if (newLength !== undefined) appliedSpec.length = newLength
-    if (newTonnage !== undefined) appliedSpec.tonnage = newTonnage
+    const newCustomer = appliedSpec.customer
+    const newDiameter = appliedSpec.diameter
+    const newThickness = appliedSpec.thickness
+    const newLength = appliedSpec.length
+    const explicitBulkTonnage = appliedSpec.tonnage
 
     void queryClient.cancelQueries({ queryKey, exact: true })
     let newlySpecifiedCount = 0
@@ -224,11 +358,17 @@ export function useProductionMutations({
         const effThickness = newThickness !== undefined ? newThickness : r.thickness
         const effLength = newLength !== undefined ? newLength : r.length
         const effTonnage =
-          newTonnage !== undefined
-            ? newTonnage
+          explicitBulkTonnage !== undefined
+            ? explicitBulkTonnage
             : newDiameter !== undefined || newThickness !== undefined || newLength !== undefined
               ? calculatePipeTonnage(effDiameter, effThickness, effLength)
               : (r.tonnage ?? calculatePipeTonnage(effDiameter, effThickness, effLength))
+        const effIsManualTonnage =
+          explicitBulkTonnage !== undefined
+            ? true
+            : newDiameter !== undefined || newThickness !== undefined || newLength !== undefined
+              ? false
+              : isRecordManualTonnage(r)
         const prevRowTonnage = r.tonnage != null && Number.isFinite(Number(r.tonnage)) ? Number(r.tonnage) : 0
         tonnageDelta += (effTonnage ?? 0) - prevRowTonnage
         const isNowSpecified = Boolean(
@@ -249,6 +389,7 @@ export function useProductionMutations({
           thickness: effThickness,
           length: effLength,
           tonnage: effTonnage,
+          isManualTonnage: effIsManualTonnage,
           isSpecified: isNowSpecified,
           specStatus: isNowSpecified ? 'specified' : 'unspecified',
         }
@@ -278,7 +419,8 @@ export function useProductionMutations({
         diameter: newDiameter ?? null,
         thickness: newThickness ?? null,
         length: newLength ?? null,
-        tonnage: newTonnage ?? null,
+        tonnage: explicitBulkTonnage ?? calculatePipeTonnage(newDiameter, newThickness, newLength),
+        isManualTonnage: explicitBulkTonnage !== undefined,
       }
       onClearSelection()
       setBulkForm(EMPTY_BULK_FORM)
@@ -304,17 +446,16 @@ export function useProductionMutations({
     setEditingRecordId(rowId)
     setConflictNotice(null)
     setError(null)
-    const fallbackTonnage =
-      record.tonnage !== null && record.tonnage !== undefined
-        ? record.tonnage
-        : calculatePipeTonnage(record.diameter, record.thickness, record.length)
+    const isManual = isRecordManualTonnage(record)
     setEditForm({
       customer: record.customer ?? '',
       diameter: record.diameter !== null && record.diameter !== undefined ? String(record.diameter) : '',
       thickness: record.thickness !== null && record.thickness !== undefined ? String(record.thickness) : '',
       length: record.length !== null && record.length !== undefined ? String(record.length) : '',
       pipeNumber: record.pipeNumber !== null && record.pipeNumber !== undefined ? String(record.pipeNumber) : '',
-      tonnage: fallbackTonnage !== null && fallbackTonnage !== undefined ? String(fallbackTonnage) : '',
+      tonnage: isManual && record.tonnage != null ? String(record.tonnage) : '',
+      tonnageMode: isManual ? 'manual' : 'auto',
+      invalidFields: {},
     })
   }
 
@@ -325,23 +466,35 @@ export function useProductionMutations({
   }
 
   const handleInputChange = (e) => {
-    const { name, value } = e.target
+    const { name, value, validity } = e.target
+    const badInput = Boolean(validity?.badInput)
     setEditForm((prev) => {
-      const next = {
-        ...prev,
-        [name]: value,
+      const nextInvalid = updateInvalidFields(prev.invalidFields, name, badInput)
+      if (name === 'tonnage') {
+        return { ...prev, tonnage: value, tonnageMode: 'manual', invalidFields: nextInvalid }
       }
       if (name === 'diameter' || name === 'thickness' || name === 'length') {
-        const autoTons = calculatePipeTonnage(next.diameter, next.thickness, next.length)
-        next.tonnage = autoTons !== null ? String(autoTons) : ''
+        return {
+          ...prev,
+          [name]: value,
+          tonnage: '',
+          tonnageMode: 'auto',
+          invalidFields: updateInvalidFields(nextInvalid, 'tonnage', false),
+        }
       }
-      return next
+      return { ...prev, [name]: value, invalidFields: nextInvalid }
     })
   }
 
   const handleSave = async (record) => {
     const rowId = record.id || record.sensorEventId
     if (savingIdsRef.current.has(rowId)) return
+    const { error: validationError, values } = validateEditForm(editForm)
+    if (validationError) {
+      setError(validationError)
+      return
+    }
+
     savingIdsRef.current.add(rowId)
     setSavingRecordIds((prev) => new Set(prev).add(rowId))
     const sessionGeneration = getSessionGeneration()
@@ -351,21 +504,16 @@ export function useProductionMutations({
     setEditingRecordId(null)
     setError(null)
 
-    const newCustomer = editForm.customer?.trim() || null
-    const newDiameter = editForm.diameter === '' || editForm.diameter === null ? null : Number(editForm.diameter)
-    const newThickness = editForm.thickness === '' || editForm.thickness === null ? null : Number(editForm.thickness)
-    const newLength = editForm.length === '' || editForm.length === null ? null : Number(editForm.length)
-    const newPipeNumber =
-      editForm.pipeNumber === '' || editForm.pipeNumber === null ? null : parseInt(editForm.pipeNumber, 10)
-    const rawManualTonnage =
-      editForm.tonnage === '' || editForm.tonnage === null || editForm.tonnage === undefined
-        ? null
-        : Number(editForm.tonnage)
-    const manualTonnage =
-      rawManualTonnage !== null && Number.isFinite(rawManualTonnage) && rawManualTonnage > 0
-        ? Math.round(rawManualTonnage * 10000) / 10000
-        : null
-    const newTonnage = manualTonnage ?? calculatePipeTonnage(newDiameter, newThickness, newLength)
+    const {
+      customer: newCustomer,
+      diameter: newDiameter,
+      thickness: newThickness,
+      length: newLength,
+      pipeNumber: newPipeNumber,
+      explicitTonnage,
+      displayTonnage,
+      isManualTonnage: optimisticManualTonnage,
+    } = values
 
     const isNowSpecified = Boolean(
       newCustomer ||
@@ -373,7 +521,7 @@ export function useProductionMutations({
         newThickness != null ||
         newLength != null ||
         newPipeNumber != null ||
-        newTonnage != null,
+        displayTonnage != null,
     )
     const wasSpecified = Boolean(record.isSpecified)
     const specifiedDelta = !wasSpecified && isNowSpecified ? 1 : wasSpecified && !isNowSpecified ? -1 : 0
@@ -389,7 +537,8 @@ export function useProductionMutations({
             thickness: newThickness,
             length: newLength,
             pipeNumber: newPipeNumber,
-            tonnage: newTonnage,
+            tonnage: displayTonnage,
+            isManualTonnage: optimisticManualTonnage,
             isSpecified: isNowSpecified,
             specStatus: isNowSpecified ? 'specified' : 'unspecified',
           }
@@ -399,7 +548,7 @@ export function useProductionMutations({
     )
 
     const prevRecordTonnage = record.tonnage != null && Number.isFinite(Number(record.tonnage)) ? Number(record.tonnage) : 0
-    const tonnageDelta = (newTonnage ?? 0) - prevRecordTonnage
+    const tonnageDelta = (displayTonnage ?? 0) - prevRecordTonnage
     applySummaryDelta(setSummary, specifiedDelta, tonnageDelta)
 
     setFlashingRecordId(rowId)
@@ -414,7 +563,7 @@ export function useProductionMutations({
       thickness: newThickness,
       length: newLength,
       pipeNumber: newPipeNumber,
-      tonnage: newTonnage,
+      tonnage: explicitTonnage,
     }
 
     const rollbackRow = () => {
@@ -429,53 +578,55 @@ export function useProductionMutations({
         payload,
         record.updatedAt,
       )
+      let resolvedSpec = null
+      if (isCurrentSession() && response?.spec) {
+        const updatedDiameter = parseFiniteOrFallback(response.spec.diameter, newDiameter)
+        const updatedThickness = parseFiniteOrFallback(response.spec.thickness, newThickness)
+        const updatedLength = parseFiniteOrFallback(response.spec.length, newLength)
+        const rawResponsePipe = response.spec.pipe_number !== undefined
+          ? response.spec.pipe_number
+          : response.spec.pipeNumber
+        const updatedPipeNumber = parseFiniteOrFallback(rawResponsePipe, newPipeNumber)
+        const updatedTonnage = response.spec.tonnage !== undefined
+          ? parseFiniteOrFallback(response.spec.tonnage, displayTonnage)
+          : calculatePipeTonnage(updatedDiameter, updatedThickness, updatedLength)
+        const updatedIsManualTonnage =
+          typeof response.spec.isManualTonnage === 'boolean'
+            ? response.spec.isManualTonnage
+            : optimisticManualTonnage
+
+        resolvedSpec = {
+          customer: response.spec.customer !== undefined ? response.spec.customer : newCustomer,
+          diameter: updatedDiameter,
+          thickness: updatedThickness,
+          length: updatedLength,
+          pipeNumber: updatedPipeNumber,
+          tonnage: updatedTonnage,
+          isManualTonnage: updatedIsManualTonnage,
+          updatedAt: response.spec.updatedAt || response.spec.updated_at || record.updatedAt,
+        }
+
+        setRecords((prev) =>
+          prev.map((r) => ((r.id || r.sensorEventId) === rowId ? { ...r, ...resolvedSpec } : r)),
+        )
+
+        const reconciliationDelta = (updatedTonnage ?? 0) - (displayTonnage ?? 0)
+        if (reconciliationDelta !== 0) {
+          applySummaryDelta(setSummary, 0, reconciliationDelta)
+        }
+      }
       if (sessionGeneration === getSessionGeneration()) {
         invalidateProductionDependents(queryClient)
       }
       if (!isCurrentSession()) return
-
-      if (response?.spec) {
-        setRecords((prev) =>
-          prev.map((r) => {
-            if ((r.id || r.sensorEventId) === rowId) {
-              const updatedDiameter = response.spec.diameter != null ? Number(response.spec.diameter) : newDiameter
-              const updatedThickness = response.spec.thickness != null ? Number(response.spec.thickness) : newThickness
-              const updatedLength = response.spec.length != null ? Number(response.spec.length) : newLength
-              const updatedPipeNumber =
-                response.spec.pipe_number != null
-                  ? Number(response.spec.pipe_number)
-                  : response.spec.pipeNumber != null
-                    ? Number(response.spec.pipeNumber)
-                    : newPipeNumber
-              const updatedTonnage =
-                response.spec.tonnage != null
-                  ? Number(response.spec.tonnage)
-                  : (newTonnage ?? calculatePipeTonnage(updatedDiameter, updatedThickness, updatedLength))
-              return {
-                ...r,
-                customer: response.spec.customer ?? newCustomer,
-                diameter: updatedDiameter,
-                thickness: updatedThickness,
-                length: updatedLength,
-                pipeNumber: updatedPipeNumber,
-                tonnage: updatedTonnage,
-                updatedAt: response.spec.updatedAt || response.spec.updated_at || r.updatedAt,
-              }
-            }
-            return r
-          }),
-        )
-      }
       if (isNowSpecified) {
         lastSavedSpecRef.current = {
-          customer: response?.spec?.customer ?? newCustomer ?? '',
-          diameter: response?.spec?.diameter != null ? Number(response.spec.diameter) : newDiameter,
-          thickness: response?.spec?.thickness != null ? Number(response.spec.thickness) : newThickness,
-          length: response?.spec?.length != null ? Number(response.spec.length) : newLength,
-          tonnage:
-            response?.spec?.tonnage != null
-              ? Number(response.spec.tonnage)
-              : newTonnage,
+          customer: (resolvedSpec ? resolvedSpec.customer : newCustomer) ?? '',
+          diameter: resolvedSpec ? resolvedSpec.diameter : newDiameter,
+          thickness: resolvedSpec ? resolvedSpec.thickness : newThickness,
+          length: resolvedSpec ? resolvedSpec.length : newLength,
+          tonnage: resolvedSpec ? resolvedSpec.tonnage : displayTonnage,
+          isManualTonnage: resolvedSpec ? resolvedSpec.isManualTonnage : optimisticManualTonnage,
         }
       }
       setAnnouncement(`Specification updated for cut at ${record.recordedAt || record.timestamp}.`)
@@ -525,7 +676,11 @@ export function useProductionMutations({
   }
 
   return {
+    bulkAutoTonnageHint,
     bulkForm,
+    bulkTonnageVaries,
+    displayedBulkTonnage,
+    displayedEditTonnage,
     editForm,
     editingRecordId,
     flashingRecordId,
@@ -542,9 +697,13 @@ export function useProductionMutations({
     handleRepeatLastSpec,
     handleSave,
     handleStartEdit,
+    inlineAutoTonnageHint,
+    inlineAutoTonnagePlaceholder,
     isApplyingBulk,
     isConfirmingBulk,
     resetBulkConfirm,
+    resetBulkEditor,
+    resetEditorState,
     savingRecordIds,
   }
 }
