@@ -4,7 +4,7 @@ const test = require('node:test')
 
 const backendRoot = path.resolve(__dirname, '../../..')
 
-function loadRepository({ data = { evaluations: [], states: {} }, error = null } = {}) {
+function loadRepository({ data = { evaluations: [], states: {} }, error = null, status } = {}) {
   const calls = []
   const query = {
     abortSignal(signal) {
@@ -12,7 +12,7 @@ function loadRepository({ data = { evaluations: [], states: {} }, error = null }
       return this
     },
     async single() {
-      return { data, error }
+      return { data, error, status }
     },
   }
   const clientPath = path.join(backendRoot, 'src', 'database', 'client.js')
@@ -55,8 +55,11 @@ test('watchdog repository performs exactly one abortable batch RPC per cycle', a
   assert.equal(calls.filter((call) => call.functionName).length, 1)
 })
 
-test('watchdog repository masks batch RPC failures', async () => {
-  const { repository } = loadRepository({ error: { code: 'XX000', message: 'private database failure' } })
+test('watchdog repository masks batch RPC failures while preserving safe upstream codes', async () => {
+  const { repository } = loadRepository({
+    status: 503,
+    error: { code: '57014', message: 'private database failure', details: 'Key (SECRET_COL)=(val)' },
+  })
   await assert.rejects(
     repository.evaluateCycle({
       evaluatedAt: '2026-08-22T04:00:00.000Z',
@@ -66,6 +69,105 @@ test('watchdog repository masks batch RPC failures', async () => {
     }),
     (error) => error.code === 'WATCHDOG_CYCLE_QUERY_FAILED'
       && error.message === 'Unable to evaluate the sensor watchdog cycle.'
-      && !error.message.includes('private'),
+      && !error.message.includes('private')
+      && error.upstreamStatus === 503
+      && error.upstreamCode === '57014',
+  )
+})
+
+test('watchdog repository extracts transport cause code when postgrest fetch fails', async () => {
+  const { repository } = loadRepository({
+    status: 0,
+    error: {
+      code: '',
+      message: 'TypeError: fetch failed',
+      details: 'TypeError: fetch failed\n\nCaused by: Error: read ECONNRESET (ECONNRESET)\n    at TLSWrap.onStreamRead',
+      hint: '',
+    },
+  })
+  await assert.rejects(
+    repository.evaluateCycle({
+      evaluatedAt: '2026-08-22T04:00:00.000Z',
+      mode: 'observe',
+      staleAfterSeconds: 30,
+      signal: new AbortController().signal,
+    }),
+    (error) => error.code === 'WATCHDOG_CYCLE_QUERY_FAILED'
+      && error.upstreamStatus === 0
+      && error.upstreamCode === 'ECONNRESET',
+  )
+})
+
+test('watchdog repository falls back to FETCH_FAILED on status 0 without cause code and drops unsafe error codes', async () => {
+  const { repository: fetchFailRepo } = loadRepository({
+    status: 0,
+    error: { code: '', message: 'TypeError: fetch failed', details: '' },
+  })
+  await assert.rejects(
+    fetchFailRepo.evaluateCycle({
+      evaluatedAt: '2026-08-22T04:00:00.000Z',
+      mode: 'observe',
+      staleAfterSeconds: 30,
+      signal: new AbortController().signal,
+    }),
+    (error) => error.code === 'WATCHDOG_CYCLE_QUERY_FAILED'
+      && error.upstreamStatus === 0
+      && error.upstreamCode === 'FETCH_FAILED',
+  )
+
+  const { repository: longCodeRepo } = loadRepository({
+    status: 0,
+    error: {
+      code: '',
+      message: 'TypeError: fetch failed',
+      details: 'TypeError: fetch failed\n\nCaused by: Error: alert internal error (ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR)\n    at TLSSocket',
+    },
+  })
+  await assert.rejects(
+    longCodeRepo.evaluateCycle({
+      evaluatedAt: '2026-08-22T04:00:00.000Z',
+      mode: 'observe',
+      staleAfterSeconds: 30,
+      signal: new AbortController().signal,
+    }),
+    (error) => error.code === 'WATCHDOG_CYCLE_QUERY_FAILED'
+      && error.upstreamStatus === 0
+      && error.upstreamCode === 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR',
+  )
+
+  const { repository: midLineParenRepo } = loadRepository({
+    status: 0,
+    error: {
+      code: '',
+      message: 'TypeError: fetch failed',
+      details: 'TypeError: fetch failed\n\nCaused by: Error: bad token (SENSITIVE_HINT) rejected\n    at fetch',
+    },
+  })
+  await assert.rejects(
+    midLineParenRepo.evaluateCycle({
+      evaluatedAt: '2026-08-22T04:00:00.000Z',
+      mode: 'observe',
+      staleAfterSeconds: 30,
+      signal: new AbortController().signal,
+    }),
+    (error) => error.code === 'WATCHDOG_CYCLE_QUERY_FAILED'
+      && error.upstreamStatus === 0
+      && error.upstreamCode === 'FETCH_FAILED',
+  )
+
+  const { repository: unsafeCodeRepo } = loadRepository({
+    status: 400,
+    error: { code: 'private raw message', message: 'private detail', details: 'Caused by: leak (SECRET_TOKEN)' },
+  })
+  await assert.rejects(
+    unsafeCodeRepo.evaluateCycle({
+      evaluatedAt: '2026-08-22T04:00:00.000Z',
+      mode: 'observe',
+      staleAfterSeconds: 30,
+      signal: new AbortController().signal,
+    }),
+    (error) => error.code === 'WATCHDOG_CYCLE_QUERY_FAILED'
+      && error.upstreamStatus === 400
+      && error.upstreamCode === undefined,
   )
 })

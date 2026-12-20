@@ -90,6 +90,15 @@ function checkIsSpecified(spec) {
   )
 }
 
+function resolveSpecTonnage(spec, diameter, thickness, length) {
+  const parsedExplicit = spec?.tonnage != null && spec.tonnage !== '' ? Number(spec.tonnage) : NaN
+  const explicitTonnage = Number.isFinite(parsedExplicit) && parsedExplicit > 0 ? parsedExplicit : null
+  return {
+    tonnage: explicitTonnage ?? calculatePipeTonnage(diameter, thickness, length),
+    isManualTonnage: explicitTonnage !== null,
+  }
+}
+
 function toProductionRecord(event, spec, machine, sensorLabel, autoPipeNumber = null) {
   const isSpecified = Boolean(event.output_accepted && checkIsSpecified(spec))
   const diameter = spec?.diameter != null ? Number(spec.diameter) : null
@@ -101,8 +110,7 @@ function toProductionRecord(event, spec, machine, sensorLabel, autoPipeNumber = 
   const pipeNumber = rawPipeNumber !== null
     ? rawPipeNumber
     : (event.output_accepted ? autoPipeNumber : null)
-  const explicitTonnage = spec?.tonnage != null && Number(spec.tonnage) > 0 ? Number(spec.tonnage) : null
-  const tonnage = explicitTonnage ?? calculatePipeTonnage(diameter, thickness, length)
+  const { tonnage, isManualTonnage } = resolveSpecTonnage(spec, diameter, thickness, length)
 
   return {
     id: event.id,
@@ -125,6 +133,7 @@ function toProductionRecord(event, spec, machine, sensorLabel, autoPipeNumber = 
     length,
     pipeNumber,
     tonnage,
+    isManualTonnage,
     label: spec?.label ?? null,
     size: spec?.size ?? null,
     radius: spec?.radius != null ? Number(spec.radius) : null,
@@ -382,8 +391,7 @@ function toSpecPayload(specRow) {
   const pipeNumber = specRow.pipe_number != null
     ? Number(specRow.pipe_number)
     : (specRow.pipeNumber != null ? Number(specRow.pipeNumber) : null)
-  const explicitTonnage = specRow.tonnage != null && Number(specRow.tonnage) > 0 ? Number(specRow.tonnage) : null
-  const tonnage = explicitTonnage ?? calculatePipeTonnage(diameter, thickness, length)
+  const { tonnage, isManualTonnage } = resolveSpecTonnage(specRow, diameter, thickness, length)
 
   return {
     sensorEventId: specRow.sensor_event_id,
@@ -393,6 +401,7 @@ function toSpecPayload(specRow) {
     length,
     pipeNumber,
     tonnage,
+    isManualTonnage,
     label: specRow.label ?? null,
     size: specRow.size ?? null,
     radius: specRow.radius != null ? Number(specRow.radius) : null,

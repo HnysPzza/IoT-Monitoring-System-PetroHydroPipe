@@ -262,7 +262,100 @@ test('watchdog runner aborts a timed-out cycle and records a safe error code', a
   assert.equal(aborted, true)
   assert.equal(metrics.snapshot().lastOutcome, 'failed')
   assert.equal(metrics.snapshot().lastErrorCode, 'WATCHDOG_CYCLE_TIMEOUT')
-  assert.equal(logs.find((entry) => entry.level === 'error').metadata.errorCode, 'WATCHDOG_CYCLE_TIMEOUT')
+  const timeoutLog = logs.find((entry) => entry.level === 'error')
+  assert.equal(timeoutLog.metadata.errorCode, 'WATCHDOG_CYCLE_TIMEOUT')
+  assert.equal(Number.isInteger(timeoutLog.metadata.durationMs), true)
+  assert.equal('upstreamStatus' in timeoutLog.metadata, false)
+  assert.equal('upstreamCode' in timeoutLog.metadata, false)
+})
+
+test('watchdog runner logs cycle duration and safe upstream diagnostics without leaking error messages', async () => {
+  const metrics = createWatchdogMetrics()
+  const logs = []
+  const timestamps = [
+    new Date('2026-12-06T08:59:02.205Z'),
+    new Date('2026-12-06T08:59:02.551Z'),
+  ]
+  const error = new Error('private upstream detail')
+  error.code = 'WATCHDOG_CYCLE_QUERY_FAILED'
+  error.upstreamStatus = 0
+  error.upstreamCode = 'ECONNRESET'
+  const runner = createWatchdogRunner({
+    service: { async runCycle() { throw error } },
+    metrics,
+    mode: 'enforce',
+    intervalMs: 1000,
+    timeoutMs: 100,
+    staleAfterSeconds: 30,
+    clock: () => timestamps.shift() || new Date('2026-12-06T08:59:02.551Z'),
+    runnerLogger: runnerLogger(logs),
+  })
+
+  runner.start()
+  await waitFor(() => logs.some((entry) => entry.level === 'error'))
+  await runner.stop()
+  const errorLog = logs.find((entry) => entry.level === 'error')
+  assert.deepEqual(errorLog.metadata, {
+    errorCode: 'WATCHDOG_CYCLE_QUERY_FAILED',
+    durationMs: 346,
+    upstreamStatus: 0,
+    upstreamCode: 'ECONNRESET',
+  })
+  assert.equal(JSON.stringify(logs).includes('private'), false)
+  assert.equal(metrics.snapshot().lastErrorCode, 'WATCHDOG_CYCLE_QUERY_FAILED')
+})
+
+test('watchdog runner preserves long SSL upstream codes, drops unsafe metadata, and clamps backward clocks', async () => {
+  const longCodeLogs = []
+  const longCodeError = new Error('private')
+  longCodeError.code = 'WATCHDOG_CYCLE_QUERY_FAILED'
+  longCodeError.upstreamStatus = 0
+  longCodeError.upstreamCode = 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+  const backwardTimestamps = [
+    new Date('2026-12-06T08:59:05.000Z'),
+    new Date('2026-12-06T08:59:04.000Z'),
+  ]
+  const runnerA = createWatchdogRunner({
+    service: { async runCycle() { throw longCodeError } },
+    metrics: createWatchdogMetrics(),
+    mode: 'enforce',
+    intervalMs: 1000,
+    timeoutMs: 100,
+    staleAfterSeconds: 30,
+    clock: () => backwardTimestamps.shift() || new Date('2026-12-06T08:59:04.000Z'),
+    runnerLogger: runnerLogger(longCodeLogs),
+  })
+  runnerA.start()
+  await waitFor(() => longCodeLogs.some((entry) => entry.level === 'error'))
+  await runnerA.stop()
+  assert.deepEqual(longCodeLogs.find((entry) => entry.level === 'error').metadata, {
+    errorCode: 'WATCHDOG_CYCLE_QUERY_FAILED',
+    durationMs: 0,
+    upstreamStatus: 0,
+    upstreamCode: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR',
+  })
+
+  const unsafeLogs = []
+  const unsafeError = new Error('private')
+  unsafeError.code = 'WATCHDOG_CYCLE_QUERY_FAILED'
+  unsafeError.upstreamStatus = 999
+  unsafeError.upstreamCode = 'leaked message with spaces'
+  const runnerB = createWatchdogRunner({
+    service: { async runCycle() { throw unsafeError } },
+    metrics: createWatchdogMetrics(),
+    mode: 'enforce',
+    intervalMs: 1000,
+    timeoutMs: 100,
+    staleAfterSeconds: 30,
+    runnerLogger: runnerLogger(unsafeLogs),
+  })
+  runnerB.start()
+  await waitFor(() => unsafeLogs.some((entry) => entry.level === 'error'))
+  await runnerB.stop()
+  const unsafeMeta = unsafeLogs.find((entry) => entry.level === 'error').metadata
+  assert.equal(unsafeMeta.errorCode, 'WATCHDOG_CYCLE_QUERY_FAILED')
+  assert.equal('upstreamStatus' in unsafeMeta, false)
+  assert.equal('upstreamCode' in unsafeMeta, false)
 })
 
 test('graceful shutdown cancellation is not counted as a failure', async () => {

@@ -1,9 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { Check, Copy, X } from 'lucide-react'
+import { sanitizePastedNumericText } from './productionUtils.js'
 
 export default function ProductionBulkBar({
   selectedCount,
   bulkForm,
+  displayedTonnage,
+  tonnageVaries,
+  autoTonnageHint,
   isConfirmingBulk,
   isApplyingBulk,
   onDeselectAll,
@@ -17,6 +21,13 @@ export default function ProductionBulkBar({
   onCancelConfirm,
 }) {
   const bulkConfirmRef = useRef(null)
+
+  const handleBulkNumericPaste = (e, onValueChange) => {
+    const cleaned = sanitizePastedNumericText(e.clipboardData?.getData('text') || '')
+    if (cleaned === null) return
+    e.preventDefault()
+    onValueChange(cleaned)
+  }
 
   useEffect(() => {
     if (isConfirmingBulk && bulkConfirmRef.current) {
@@ -98,7 +109,8 @@ export default function ProductionBulkBar({
               step="any"
               min="0"
               value={bulkForm.diameter}
-              onChange={(e) => onDimensionChange('diameter', e.target.value)}
+              onChange={(e) => onDimensionChange('diameter', e.target.value, e.target.validity?.badInput)}
+              onPaste={(e) => handleBulkNumericPaste(e, (val) => onDimensionChange('diameter', val, false))}
               onKeyDown={onKeyDown}
             />
             <span className="unit-suffix production-unit-badge" aria-hidden="true">mm</span>
@@ -112,7 +124,8 @@ export default function ProductionBulkBar({
               step="any"
               min="0"
               value={bulkForm.thickness}
-              onChange={(e) => onDimensionChange('thickness', e.target.value)}
+              onChange={(e) => onDimensionChange('thickness', e.target.value, e.target.validity?.badInput)}
+              onPaste={(e) => handleBulkNumericPaste(e, (val) => onDimensionChange('thickness', val, false))}
               onKeyDown={onKeyDown}
             />
             <span className="unit-suffix production-unit-badge" aria-hidden="true">mm</span>
@@ -126,7 +139,8 @@ export default function ProductionBulkBar({
               step="any"
               min="0"
               value={bulkForm.length}
-              onChange={(e) => onDimensionChange('length', e.target.value)}
+              onChange={(e) => onDimensionChange('length', e.target.value, e.target.validity?.badInput)}
+              onPaste={(e) => handleBulkNumericPaste(e, (val) => onDimensionChange('length', val, false))}
               onKeyDown={onKeyDown}
             />
             <span className="unit-suffix production-unit-badge" aria-hidden="true">mm</span>
@@ -135,12 +149,21 @@ export default function ProductionBulkBar({
             <input
               type="number"
               inputMode="decimal"
-              placeholder="Tons"
+              placeholder={tonnageVaries ? 'Auto (varies)' : 'Tons'}
               aria-label="Bulk tonnage"
               step="0.0001"
               min="0"
-              value={bulkForm.tonnage}
-              onChange={(e) => onTonnageChange(e.target.value)}
+              title={
+                autoTonnageHint ||
+                (tonnageVaries
+                  ? 'Tonnage will auto-calculate per selected cut'
+                  : bulkForm.tonnageMode === 'manual'
+                    ? 'Manual tonnage override (clear to auto-calculate)'
+                    : 'Auto-calculated from dimensions')
+              }
+              value={displayedTonnage}
+              onChange={(e) => onTonnageChange(e.target.value, e.target.validity?.badInput)}
+              onPaste={(e) => handleBulkNumericPaste(e, (val) => onTonnageChange(val, false))}
               onKeyDown={onKeyDown}
             />
             <span className="unit-suffix production-unit-badge" aria-hidden="true">t</span>
@@ -167,6 +190,11 @@ export default function ProductionBulkBar({
               <span>Apply to {selectedCount} {selectedCount === 1 ? 'cut' : 'cuts'}</span>
             </button>
           </div>
+          {autoTonnageHint ? (
+            <p className="production-tonnage-hint production-bulk-tonnage-hint" role="status">
+              {autoTonnageHint}
+            </p>
+          ) : null}
         </div>
       )}
     </section>

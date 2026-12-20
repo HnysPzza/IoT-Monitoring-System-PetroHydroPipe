@@ -58,7 +58,7 @@ Verifies safe `504 UPSTREAM_TIMEOUT`, upstream cancellation, disconnect handling
 
 ```bash
 cd Backend
-node --test tests/request-deadline.api.test.js tests/env.test.js
+node --test tests/system/request-deadline.api.test.js tests/system/env.test.js
 ```
 
 Expected: `0 fail`.
@@ -80,8 +80,8 @@ Pre-migration rows remain `NULL` (unclassified) and retain their existing contri
 Run local regressions from `Backend`:
 
 ```powershell
-node --test --test-concurrency=1 tests/telemetry-staleness.migration.pglite.test.js tests/health.api.test.js
-node --test --test-concurrency=1 tests/*.test.js tests/contracts/*.test.js
+node --test --test-concurrency=1 tests/migrations/telemetry-staleness.migration.pglite.test.js tests/modules/health/health.api.test.js
+npm test
 ```
 
 For the real-connection concurrency check, point `TELEMETRY_REVIEW_PG_PORT`, `TELEMETRY_REVIEW_PSQL`, and `TELEMETRY_REVIEW_PG_USER` at a disposable local PostgreSQL cluster, then run `node --test tests/integration/telemetry-staleness.concurrency.test.js`. It creates and drops its own test database and requires database-creation privileges. Without the port variable, it explicitly skips. Local PostgreSQL 18 verification passed concurrent ingestion with the older request blocked until the newer event committed.
@@ -106,7 +106,7 @@ Rejected S-05 pulses do not update sensor state or watermark, create downtime or
 The 100 ms debounce floor is provisional until the physical cutter and firmware are measured and calibrated. Run the focused local check from `Backend`:
 
 ```powershell
-node --test --test-concurrency=1 tests/s05-output-validation.migration.pglite.test.js
+node --test --test-concurrency=1 tests/migrations/s05-output-validation.migration.pglite.test.js
 ```
 
 This local check proves the SQL contract and routing guards only. It does not prove hosted Supabase permissions, firmware debounce, electrical behavior, or production-machine correlation.
@@ -152,7 +152,7 @@ Verifies liveness, bounded readiness, schema version 24, critical dependencies, 
 
 ```bash
 cd Backend
-node --test tests/health.api.test.js tests/health-readiness.migration.pglite.test.js tests/env.test.js
+node --test tests/modules/health/health.api.test.js tests/migrations/health-readiness.migration.pglite.test.js tests/system/env.test.js
 ```
 
 Expected: `0 fail`. Apply migration `024_add_backend_readiness_check.sql` after migration `023` before hosted readiness checks.
@@ -170,7 +170,7 @@ Verifies normal drain, duplicate signals, forced deadline, cleanup failure, and 
 
 ```bash
 cd Backend
-node --test tests/server-lifecycle.test.js tests/env.test.js
+node --test tests/system/server-lifecycle.test.js tests/system/env.test.js
 ```
 
 Expected: `0 fail`.
@@ -195,7 +195,7 @@ Verifies heartbeat contracts, watchdog transitions, planned breaks, S-05 protect
 
 ```bash
 cd Backend
-node --test tests/heartbeat.api.test.js tests/heartbeat.service.test.js tests/watchdog.repository.test.js tests/watchdog.service.test.js tests/sse.test.js
+node --test tests/modules/iot/heartbeat.api.test.js tests/modules/iot/heartbeat.service.test.js tests/modules/watchdog/watchdog.repository.test.js tests/modules/watchdog/watchdog.service.test.js tests/system/sse.test.js
 ```
 
 Expected: `0 fail`.
@@ -206,7 +206,7 @@ Verifies settings validation, snapshot migration, live feed, and API authorizati
 
 ```bash
 cd Backend
-node --test tests/live-monitoring-snapshot.migration.pglite.test.js tests/database.contract.test.js tests/iot.service.test.js tests/settings.service.test.js tests/api.test.js
+node --test tests/migrations/live-monitoring-snapshot.migration.pglite.test.js tests/migrations/database.contract.test.js tests/modules/iot/iot.service.test.js tests/modules/settings/settings.service.test.js tests/system/api.test.js
 ```
 
 Expected: `0 fail`.

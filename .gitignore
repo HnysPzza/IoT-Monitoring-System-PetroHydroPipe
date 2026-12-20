@@ -29,6 +29,7 @@ docs/*
 !docs/PRD.md
 !docs/README.md
 !docs/RUNBOOK.md
+docs/SirRumsieThreat.md
 
 # Phase plans
 phase plan.md

@@ -197,8 +197,8 @@ test('set_production_calendar_day toggles seeded holidays, overrides Sunday rest
   const beforeChristmas = (await db.query(
     `select public.watchdog_eligible_seconds(
       $1,
-      '2026-12-25T00:00:00+08:00'::timestamptz,
-      '2026-12-26T00:00:00+08:00'::timestamptz
+      '2027-12-25T00:00:00+08:00'::timestamptz,
+      '2027-12-26T00:00:00+08:00'::timestamptz
     ) as seconds`,
     [machineId],
   )).rows[0].seconds
@@ -206,7 +206,7 @@ test('set_production_calendar_day toggles seeded holidays, overrides Sunday rest
 
   const toggledChristmas = (await db.query(
     `select * from public.set_production_calendar_day(
-      $1, '2026-12-25'::date, 'holiday', 'Christmas Day', true, null, 1, false, $2
+      $1, '2027-12-25'::date, 'holiday', 'Christmas Day', true, null, 1, false, $2
     )`,
     [machineId, adminId],
   )).rows[0]
@@ -217,8 +217,8 @@ test('set_production_calendar_day toggles seeded holidays, overrides Sunday rest
   const afterChristmas = (await db.query(
     `select public.watchdog_eligible_seconds(
       $1,
-      '2026-12-25T00:00:00+08:00'::timestamptz,
-      '2026-12-26T00:00:00+08:00'::timestamptz
+      '2027-12-25T00:00:00+08:00'::timestamptz,
+      '2027-12-26T00:00:00+08:00'::timestamptz
     ) as seconds`,
     [machineId],
   )).rows[0].seconds
@@ -226,7 +226,7 @@ test('set_production_calendar_day toggles seeded holidays, overrides Sunday rest
 
   await db.query(
     `select * from public.set_production_calendar_day(
-      $1, '2026-12-25'::date, 'holiday', 'Christmas Day', true, null, 2, false, $2
+      $1, '2027-12-25'::date, 'holiday', 'Christmas Day', true, null, 2, false, $2
     )`,
     [machineId, adminId],
   )
@@ -236,20 +236,20 @@ test('set_production_calendar_day toggles seeded holidays, overrides Sunday rest
     where entity_id = $1 and action = 'PRODUCTION_CALENDAR_DAY_SET'
   `, [machineId])).rows
   assert.equal(audits.length, 1)
-  assert.equal(audits[0].metadata.calendarDate, '2026-12-25')
+  assert.equal(audits[0].metadata.calendarDate, '2027-12-25')
   assert.equal(audits[0].metadata.isWorking, true)
 
   await db.query(
     `select * from public.set_production_calendar_day(
-      $1, '2026-11-30'::date, 'holiday', 'Bonifacio Day', false, null, 1, false, $2
+      $1, '2027-11-30'::date, 'holiday', 'Bonifacio Day', false, null, 1, false, $2
     )`,
     [machineId, adminId],
   )
   const bonifacioSeconds = (await db.query(
     `select public.watchdog_eligible_seconds(
       $1,
-      '2026-11-30T00:00:00+08:00'::timestamptz,
-      '2026-12-01T00:00:00+08:00'::timestamptz
+      '2027-11-30T00:00:00+08:00'::timestamptz,
+      '2027-12-01T00:00:00+08:00'::timestamptz
     ) as seconds`,
     [machineId],
   )).rows[0].seconds
@@ -257,15 +257,15 @@ test('set_production_calendar_day toggles seeded holidays, overrides Sunday rest
 
   await db.query(
     `select * from public.set_production_calendar_day(
-      $1, '2026-11-29'::date, 'holiday', 'Sunday Overtime Run', true, null, null, false, $2
+      $1, '2027-11-28'::date, 'holiday', 'Sunday Overtime Run', true, null, null, false, $2
     )`,
     [machineId, adminId],
   )
   const overtimeSundaySeconds = (await db.query(
     `select public.watchdog_eligible_seconds(
       $1,
-      '2026-11-29T00:00:00+08:00'::timestamptz,
-      '2026-11-30T00:00:00+08:00'::timestamptz
+      '2027-11-28T00:00:00+08:00'::timestamptz,
+      '2027-11-29T00:00:00+08:00'::timestamptz
     ) as seconds`,
     [machineId],
   )).rows[0].seconds
@@ -290,8 +290,8 @@ test('set_production_calendar_range expands 12-day Christmas shutdown, logs repl
   const rangeRows = (await db.query(
     `select * from public.set_production_calendar_range(
       $1,
-      '2026-12-23'::date,
-      '2027-01-03'::date,
+      '2027-12-23'::date,
+      '2028-01-03'::date,
       'day_off',
       'Christmas and New Year Shutdown',
       null,
@@ -308,8 +308,8 @@ test('set_production_calendar_range expands 12-day Christmas shutdown, logs repl
   const shutdownEligible = (await db.query(
     `select public.watchdog_eligible_seconds(
       $1,
-      '2026-12-23T00:00:00+08:00'::timestamptz,
-      '2027-01-04T00:00:00+08:00'::timestamptz
+      '2027-12-23T00:00:00+08:00'::timestamptz,
+      '2028-01-04T00:00:00+08:00'::timestamptz
     ) as seconds`,
     [machineId],
   )).rows[0].seconds
@@ -318,8 +318,8 @@ test('set_production_calendar_range expands 12-day Christmas shutdown, logs repl
   await db.query(
     `select * from public.set_production_calendar_range(
       $1,
-      '2026-12-23'::date,
-      '2027-01-03'::date,
+      '2027-12-23'::date,
+      '2028-01-03'::date,
       'day_off',
       'Christmas and New Year Shutdown',
       null,
@@ -335,11 +335,10 @@ test('set_production_calendar_range expands 12-day Christmas shutdown, logs repl
   `, [machineId])).rows
   assert.equal(rangeAudits.length, 1)
   assert.deepEqual(rangeAudits[0].metadata.replacedDates, [
-    '2026-12-24',
-    '2026-12-25',
-    '2026-12-30',
-    '2026-12-31',
-    '2027-01-01',
+    '2027-12-24',
+    '2027-12-25',
+    '2027-12-30',
+    '2027-12-31',
   ])
 
   const removal = (await db.query(
@@ -347,47 +346,45 @@ test('set_production_calendar_range expands 12-day Christmas shutdown, logs repl
       $1,
       $2,
       $3,
-      '2026-12-29T10:00:00+08:00'::timestamptz
+      '2027-12-29T10:00:00+08:00'::timestamptz
     ) as result`,
     [machineId, groupId, adminId],
   )).rows[0].result
 
   assert.equal(removal.removedCount, 5)
   assert.deepEqual(removal.removedDates, [
-    '2026-12-30',
-    '2026-12-31',
-    '2027-01-01',
-    '2027-01-02',
-    '2027-01-03',
+    '2027-12-30',
+    '2027-12-31',
+    '2028-01-01',
+    '2028-01-02',
+    '2028-01-03',
   ])
   assert.deepEqual(removal.lockedDates, [
-    '2026-12-23',
-    '2026-12-24',
-    '2026-12-25',
-    '2026-12-26',
-    '2026-12-27',
-    '2026-12-28',
-    '2026-12-29',
+    '2027-12-23',
+    '2027-12-24',
+    '2027-12-25',
+    '2027-12-26',
+    '2027-12-27',
+    '2027-12-28',
+    '2027-12-29',
   ])
   assert.deepEqual(removal.restoredDates, [
-    '2026-12-30',
-    '2026-12-31',
-    '2027-01-01',
+    '2027-12-30',
+    '2027-12-31',
   ])
 
   const afterRemoval = (await db.query(`
     select calendar_date::text as calendar_date, day_type, is_working, source, group_id
     from public.production_calendar_days
     where machine_id = $1
-      and calendar_date between '2026-12-23'::date and '2027-01-03'::date
+      and calendar_date between '2027-12-23'::date and '2028-01-03'::date
     order by calendar_date asc
   `, [machineId])).rows
-  assert.equal(afterRemoval.length, 10)
+  assert.equal(afterRemoval.length, 9)
   assert.equal(afterRemoval.filter((row) => row.group_id === groupId).length, 7)
   assert.deepEqual(afterRemoval.slice(7), [
-    { calendar_date: '2026-12-30', day_type: 'holiday', is_working: false, source: 'seeded', group_id: null },
-    { calendar_date: '2026-12-31', day_type: 'holiday', is_working: false, source: 'seeded', group_id: null },
-    { calendar_date: '2027-01-01', day_type: 'holiday', is_working: false, source: 'seeded', group_id: null },
+    { calendar_date: '2027-12-30', day_type: 'holiday', is_working: false, source: 'seeded', group_id: null },
+    { calendar_date: '2027-12-31', day_type: 'holiday', is_working: false, source: 'seeded', group_id: null },
   ])
 })
 
@@ -439,8 +436,8 @@ test('evaluate_sensor_watchdog suspends detection across a 12-day shutdown and r
   await db.query(
     `select * from public.set_production_calendar_range(
       $1,
-      '2026-12-23'::date,
-      '2027-01-03'::date,
+      '2027-12-23'::date,
+      '2028-01-03'::date,
       'day_off',
       'Christmas and New Year Shutdown',
       null,
@@ -453,13 +450,13 @@ test('evaluate_sensor_watchdog suspends detection across a 12-day shutdown and r
   const advanced = (await db.query(
     `select public.watchdog_advance_eligible_time(
       $1,
-      '2026-12-22T17:05:00+08:00'::timestamptz,
-      '2027-01-04T08:05:00+08:00'::timestamptz,
+      '2027-12-22T17:05:00+08:00'::timestamptz,
+      '2028-01-04T08:05:00+08:00'::timestamptz,
       1
     ) - interval '1 second' as baseline_at`,
     [machineId],
   )).rows[0].baseline_at
-  assert.equal(new Date(advanced).toISOString(), '2027-01-04T00:00:00.000Z')
+  assert.equal(new Date(advanced).toISOString(), '2028-01-04T00:00:00.000Z')
 
   await db.query(`
     update public.sensor_watchdog_state

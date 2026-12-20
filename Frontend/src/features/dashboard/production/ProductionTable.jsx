@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Check, Pencil, X } from 'lucide-react'
 import Status from '../../../shared/components/Status.jsx'
-import { formatDimension, formatManilaDateTime, formatTonnage } from './productionUtils.js'
+import { formatDimension, formatManilaDateTime, formatTonnage, sanitizePastedNumericText } from './productionUtils.js'
 
 export default function ProductionTable({
   records,
@@ -12,6 +12,9 @@ export default function ProductionTable({
   selectedIds,
   editingRecordId,
   editForm,
+  displayedEditTonnage,
+  inlineAutoTonnageHint,
+  inlineAutoTonnagePlaceholder,
   savingRecordIds,
   flashingRecordId,
   flashingRecordIds,
@@ -24,6 +27,13 @@ export default function ProductionTable({
   onCancel,
 }) {
   const headerCheckboxRef = useRef(null)
+
+  const handleNumericPaste = (e) => {
+    const cleaned = sanitizePastedNumericText(e.clipboardData?.getData('text') || '')
+    if (cleaned === null) return
+    e.preventDefault()
+    onInputChange({ target: { name: e.target.name, value: cleaned } })
+  }
 
   useEffect(() => {
     if (headerCheckboxRef.current) {
@@ -140,6 +150,7 @@ export default function ProductionTable({
                           min="0"
                           value={editForm.diameter}
                           onChange={onInputChange}
+                          onPaste={handleNumericPaste}
                           onKeyDown={(e) => onInputKeyDown(e, record)}
                         />
                       </td>
@@ -154,6 +165,7 @@ export default function ProductionTable({
                           min="0"
                           value={editForm.thickness}
                           onChange={onInputChange}
+                          onPaste={handleNumericPaste}
                           onKeyDown={(e) => onInputKeyDown(e, record)}
                         />
                       </td>
@@ -168,6 +180,7 @@ export default function ProductionTable({
                           min="0"
                           value={editForm.length}
                           onChange={onInputChange}
+                          onPaste={handleNumericPaste}
                           onKeyDown={(e) => onInputKeyDown(e, record)}
                         />
                       </td>
@@ -194,10 +207,23 @@ export default function ProductionTable({
                           name="tonnage"
                           step="0.0001"
                           min="0"
-                          value={editForm.tonnage}
+                          placeholder={inlineAutoTonnagePlaceholder || undefined}
+                          title={
+                            inlineAutoTonnageHint ||
+                            (editForm.tonnageMode === 'manual'
+                              ? 'Manual tonnage override (clear to auto-calculate)'
+                              : 'Auto-calculated from dimensions')
+                          }
+                          value={displayedEditTonnage}
                           onChange={onInputChange}
+                          onPaste={handleNumericPaste}
                           onKeyDown={(e) => onInputKeyDown(e, record)}
                         />
+                        {inlineAutoTonnageHint ? (
+                          <span className="production-tonnage-hint" role="status">
+                            {inlineAutoTonnageHint}
+                          </span>
+                        ) : null}
                       </td>
                     </>
                   ) : (

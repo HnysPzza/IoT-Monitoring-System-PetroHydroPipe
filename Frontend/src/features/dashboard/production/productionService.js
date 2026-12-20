@@ -31,6 +31,8 @@ export function normalizeProductionRecord(record = {}) {
     record.tonnage !== undefined && record.tonnage !== null && record.tonnage !== ''
       ? Number(record.tonnage)
       : null
+  const isManualTonnage =
+    typeof record.isManualTonnage === 'boolean' ? record.isManualTonnage : undefined
 
   return {
     ...record,
@@ -40,6 +42,7 @@ export function normalizeProductionRecord(record = {}) {
     length: Number.isFinite(length) ? length : null,
     pipeNumber: Number.isFinite(pipeNumber) ? pipeNumber : null,
     tonnage: Number.isFinite(tonnage) ? tonnage : null,
+    ...(isManualTonnage !== undefined ? { isManualTonnage } : {}),
   }
 }
 

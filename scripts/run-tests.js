@@ -53,30 +53,30 @@ const suites = Object.freeze({
     name: 'Request deadline tests',
     description: 'Checks safe timeouts, cancellation, disconnects, SSE exemption, and configuration.',
     expected: 'Tests report 0 fail; simulated timeout warnings are expected.',
-    commands: [nodeTest('tests/request-deadline.api.test.js', 'tests/env.test.js')],
+    commands: [nodeTest('tests/system/request-deadline.api.test.js', 'tests/system/env.test.js')],
   },
   health: {
     name: 'Health and readiness tests',
     description: 'Checks liveness, bounded readiness, schema version, dependencies, and safe failures.',
     expected: 'Tests report 0 fail; negative-case readiness warnings are expected.',
-    commands: [nodeTest('tests/health.api.test.js', 'tests/health-readiness.migration.pglite.test.js', 'tests/env.test.js')],
+    commands: [nodeTest('tests/modules/health/health.api.test.js', 'tests/migrations/health-readiness.migration.pglite.test.js', 'tests/system/env.test.js')],
   },
   shutdown: {
     name: 'Graceful shutdown tests',
     description: 'Checks normal drain, duplicate signals, deadline enforcement, cleanup failures, and listen errors.',
     expected: 'Tests report 0 fail.',
-    commands: [nodeTest('tests/server-lifecycle.test.js', 'tests/env.test.js')],
+    commands: [nodeTest('tests/system/server-lifecycle.test.js', 'tests/system/env.test.js')],
   },
   phase3: {
     name: 'Watchdog and heartbeat tests',
     description: 'Checks heartbeat contracts, watchdog transitions, planned breaks, S-05 protection, and SSE shutdown.',
     expected: 'Tests report 0 fail.',
     commands: [nodeTest(
-      'tests/heartbeat.api.test.js',
-      'tests/heartbeat.service.test.js',
-      'tests/watchdog.repository.test.js',
-      'tests/watchdog.service.test.js',
-      'tests/sse.test.js',
+      'tests/modules/iot/heartbeat.api.test.js',
+      'tests/modules/iot/heartbeat.service.test.js',
+      'tests/modules/watchdog/watchdog.repository.test.js',
+      'tests/modules/watchdog/watchdog.service.test.js',
+      'tests/system/sse.test.js',
     )],
   },
   phase4: {
@@ -85,11 +85,11 @@ const suites = Object.freeze({
     expected: 'Backend and frontend tests pass and Vite build completes.',
     commands: [
       nodeTest(
-        'tests/live-monitoring-snapshot.migration.pglite.test.js',
-        'tests/database.contract.test.js',
-        'tests/iot.service.test.js',
-        'tests/settings.service.test.js',
-        'tests/api.test.js',
+        'tests/migrations/live-monitoring-snapshot.migration.pglite.test.js',
+        'tests/migrations/database.contract.test.js',
+        'tests/modules/iot/iot.service.test.js',
+        'tests/modules/settings/settings.service.test.js',
+        'tests/system/api.test.js',
       ),
       { ...npm(
         'test', '--',
@@ -129,7 +129,7 @@ const suites = Object.freeze({
     expected: 'Process sensor returns from Idle to Active before threshold.',
     commands: [nodeTestNamed(
       'confirmed healthy activity returns a process sensor from grace Idle to Active',
-      'tests/process-absence.migration.pglite.test.js',
+      'tests/migrations/process-absence.migration.pglite.test.js',
     )],
   },
   'simulate-material-fault': {
@@ -138,7 +138,7 @@ const suites = Object.freeze({
     expected: 'Process Fault alert only; no machine downtime.',
     commands: [nodeTestNamed(
       'is Idle before threshold and one process Fault at threshold',
-      'tests/process-absence.migration.pglite.test.js',
+      'tests/migrations/process-absence.migration.pglite.test.js',
     )],
   },
   'simulate-short-machine-stop': {
@@ -147,7 +147,7 @@ const suites = Object.freeze({
     expected: 'Short stop is Idle; threshold creates one S-03 downtime record.',
     commands: [nodeTestNamed(
       'S-03 short absence is Idle and confirmed absence opens one interval at the crossing',
-      'tests/machine-authority.migration.pglite.test.js',
+      'tests/migrations/machine-authority.migration.pglite.test.js',
     )],
   },
   'simulate-planned-break': {
@@ -156,7 +156,7 @@ const suites = Object.freeze({
     expected: 'Break timing suspends absence; post-break grace restarts it.',
     commands: [nodeTestNamed(
       'break start, break end and grace end preserve exact absence boundaries',
-      'tests/machine-authority.migration.pglite.test.js',
+      'tests/migrations/machine-authority.migration.pglite.test.js',
     )],
   },
   'simulate-offline-reconnect': {
@@ -165,7 +165,7 @@ const suites = Object.freeze({
     expected: 'Reconnect starts an absence baseline without inventing activity.',
     commands: [nodeTestNamed(
       'reconnect starts absence measurement at confirmed receipt without inventing activity',
-      'tests/sensor-observation-contract.migration.pglite.test.js',
+      'tests/migrations/sensor-observation-contract.migration.pglite.test.js',
     )],
   },
   'simulate-demo-once': {
@@ -503,23 +503,23 @@ function selfTest() {
   assert.deepEqual(expandedCommands('simulate-s05-pulse')[0].args, ['run', 'iot:simulate:send-s05-pulse'])
   assert.deepEqual(expandedCommands('simulate-short-material-pause')[0].args, [
     '--test', '--test-name-pattern', 'confirmed healthy activity returns a process sensor from grace Idle to Active',
-    'tests/process-absence.migration.pglite.test.js',
+    'tests/migrations/process-absence.migration.pglite.test.js',
   ])
   assert.deepEqual(expandedCommands('simulate-material-fault')[0].args, [
     '--test', '--test-name-pattern', 'is Idle before threshold and one process Fault at threshold',
-    'tests/process-absence.migration.pglite.test.js',
+    'tests/migrations/process-absence.migration.pglite.test.js',
   ])
   assert.deepEqual(expandedCommands('simulate-short-machine-stop')[0].args, [
     '--test', '--test-name-pattern', 'S-03 short absence is Idle and confirmed absence opens one interval at the crossing',
-    'tests/machine-authority.migration.pglite.test.js',
+    'tests/migrations/machine-authority.migration.pglite.test.js',
   ])
   assert.deepEqual(expandedCommands('simulate-planned-break')[0].args, [
     '--test', '--test-name-pattern', 'break start, break end and grace end preserve exact absence boundaries',
-    'tests/machine-authority.migration.pglite.test.js',
+    'tests/migrations/machine-authority.migration.pglite.test.js',
   ])
   assert.deepEqual(expandedCommands('simulate-offline-reconnect')[0].args, [
     '--test', '--test-name-pattern', 'reconnect starts absence measurement at confirmed receipt without inventing activity',
-    'tests/sensor-observation-contract.migration.pglite.test.js',
+    'tests/migrations/sensor-observation-contract.migration.pglite.test.js',
   ])
   for (const id of ['simulate-short-material-pause', 'simulate-material-fault', 'simulate-short-machine-stop', 'simulate-planned-break', 'simulate-offline-reconnect']) {
     assert.equal(suites[id].simulation, undefined)

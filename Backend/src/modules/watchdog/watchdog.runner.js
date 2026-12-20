@@ -12,6 +12,19 @@ function createCancellationError() {
   return error
 }
 
+const SAFE_UPSTREAM_CODE = /^[A-Za-z0-9_-]{1,48}$/
+
+function buildFailureMeta(error, errorCode, durationMs) {
+  const meta = { errorCode, durationMs }
+  if (Number.isInteger(error?.upstreamStatus) && error.upstreamStatus >= 0 && error.upstreamStatus <= 599) {
+    meta.upstreamStatus = error.upstreamStatus
+  }
+  if (typeof error?.upstreamCode === 'string' && SAFE_UPSTREAM_CODE.test(error.upstreamCode)) {
+    meta.upstreamCode = error.upstreamCode
+  }
+  return meta
+}
+
 function createWatchdogRunner({
   service,
   metrics,
@@ -39,7 +52,8 @@ function createWatchdogRunner({
   }
 
   async function executeCycle() {
-    const startedAt = clock().toISOString()
+    const startedDate = clock()
+    const startedAt = startedDate.toISOString()
     metrics.cycleStarted(startedAt)
     controller = new AbortController()
     let timeout = null
@@ -76,13 +90,16 @@ function createWatchdogRunner({
         })
       }
     } catch (error) {
-      const errorCode = error.code || (controller.signal.aborted ? 'WATCHDOG_CYCLE_ABORTED' : 'WATCHDOG_CYCLE_FAILED')
+      const errorCode = error?.code || (controller.signal.aborted ? 'WATCHDOG_CYCLE_ABORTED' : 'WATCHDOG_CYCLE_FAILED')
+      const completedDate = clock()
+      const completedAt = completedDate.toISOString()
+      const durationMs = Math.max(0, completedDate.getTime() - startedDate.getTime())
       if (errorCode === 'WATCHDOG_CYCLE_CANCELLED') {
-        metrics.cycleCompleted(clock().toISOString(), { outcome: 'cancelled' })
+        metrics.cycleCompleted(completedAt, { outcome: 'cancelled' })
         runnerLogger.info('Watchdog cycle cancelled during shutdown.', { mode })
       } else {
-        metrics.cycleCompleted(clock().toISOString(), { outcome: 'failed', errorCode })
-        runnerLogger.error('Watchdog cycle failed.', { errorCode })
+        metrics.cycleCompleted(completedAt, { outcome: 'failed', errorCode })
+        runnerLogger.error('Watchdog cycle failed.', buildFailureMeta(error, errorCode, durationMs))
       }
     } finally {
       if (timeout) cancel(timeout)

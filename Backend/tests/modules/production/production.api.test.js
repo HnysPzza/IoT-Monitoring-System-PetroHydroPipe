@@ -231,6 +231,7 @@ test('GET /api/production default query returns accepted S-05 records only, merg
     assert.equal(specifiedRecord.length, 6000)
     assert.equal(specifiedRecord.pipeNumber, 101)
     assert.equal(specifiedRecord.tonnage, 1.1514)
+    assert.equal(specifiedRecord.isManualTonnage, false)
     assert.equal(specifiedRecord.label, 'Batch Alpha Pipe')
     assert.equal(specifiedRecord.size, '12 inch')
     assert.equal(specifiedRecord.radius, 6.25)
@@ -726,6 +727,7 @@ test('PATCH /api/production/:eventId updates spec, sets no-store, normalizes bla
         length: 6000,
         pipeNumber: 101,
         tonnage: 1.1514,
+        isManualTonnage: false,
         label: null,
         size: null,
         radius: null,
@@ -780,6 +782,7 @@ test('PATCH /api/production/:eventId updates spec, sets no-store, normalizes bla
         length: null,
         pipeNumber: null,
         tonnage: null,
+        isManualTonnage: false,
         label: null,
         size: null,
         radius: null,
@@ -1549,7 +1552,25 @@ test('PATCH /api/production/:eventId and /batch support explicit manual tonnage 
     assert.equal(overrideRes.response.status, 200)
     assert.equal(singleParams.tonnage, 1.2345)
     assert.equal(overrideRes.body.spec.tonnage, 1.2345)
+    assert.equal(overrideRes.body.spec.isManualTonnage, true)
     assert.equal(overrideRes.body.spec.isSpecified, true)
+
+    const autoClearedRes = await requestJson(baseUrl, '/api/production/e0000000-0000-4000-8000-000000000001', {
+      method: 'PATCH',
+      headers: authHeader('Quality Control'),
+      body: {
+        customer: 'MCWD',
+        diameter: 625.4,
+        thickness: 12.7,
+        length: 6000,
+        pipeNumber: 101,
+        tonnage: null,
+      },
+    })
+    assert.equal(autoClearedRes.response.status, 200)
+    assert.equal(singleParams.tonnage, null)
+    assert.equal(autoClearedRes.body.spec.tonnage, 1.1514)
+    assert.equal(autoClearedRes.body.spec.isManualTonnage, false)
 
     const tonnageOnlyRes = await requestJson(baseUrl, '/api/production/e0000000-0000-4000-8000-000000000002', {
       method: 'PATCH',
@@ -1562,6 +1583,7 @@ test('PATCH /api/production/:eventId and /batch support explicit manual tonnage 
     assert.equal(tonnageOnlyRes.response.status, 200)
     assert.equal(singleParams.tonnage, 2.5)
     assert.equal(tonnageOnlyRes.body.spec.tonnage, 2.5)
+    assert.equal(tonnageOnlyRes.body.spec.isManualTonnage, true)
     assert.equal(tonnageOnlyRes.body.spec.isSpecified, true)
 
     const invalidTonsRes = await requestJson(baseUrl, '/api/production/e0000000-0000-4000-8000-000000000001', {
